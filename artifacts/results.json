@@ -1,0 +1,190 @@
+{
+  "project": "CRDFX",
+  "dataset": {
+    "source": "IEEE-CIS Fraud Detection (Kaggle, Vesta): train_transaction + train_identity",
+    "transactions": 590540,
+    "fraud_rate_pct": 3.499,
+    "reconstructed_cardholders": 217850,
+    "train_rows_days_0_119": 410601,
+    "valid_rows_days_120_144": 71578,
+    "test_rows_days_152_182": 89326,
+    "test_fraud_amount_usd": 477356.0
+  },
+  "primary_kpis": {
+    "base_test_pr_auc": 0.5372,
+    "causal_test_pr_auc": 0.5259,
+    "causal_test_roc_auc": 0.9038,
+    "causal_amount_recall_at_1pct_alerts": 15.12,
+    "cost_optimal_threshold": 0.025,
+    "cost_optimal_alert_rate_pct": 12.213,
+    "cost_optimal_amount_recall_pct": 72.73,
+    "cost_optimal_net_savings_usd": 251893.0,
+    "leak_gap_auc_valid": 0.0112,
+    "leak_gap_auc_test": 0.007
+  },
+  "detection": [
+    {
+      "model_name": "LightGBM base (transaction only)",
+      "test_roc_auc": 0.9076,
+      "test_pr_auc": 0.5372,
+      "recall_at_1pct_alerts": 25.27,
+      "amount_recall_at_1pct_alerts": 14.29,
+      "best_iteration": 449
+    },
+    {
+      "model_name": "LightGBM + causal card-holder sequence",
+      "test_roc_auc": 0.9038,
+      "test_pr_auc": 0.5259,
+      "recall_at_1pct_alerts": 24.95,
+      "amount_recall_at_1pct_alerts": 15.12,
+      "best_iteration": 949
+    },
+    {
+      "model_name": "LightGBM + full-history aggregates (offline)",
+      "test_roc_auc": 0.9165,
+      "test_pr_auc": 0.5558,
+      "recall_at_1pct_alerts": 25.18,
+      "amount_recall_at_1pct_alerts": 15.91,
+      "best_iteration": 671
+    },
+    {
+      "model_name": "Full-history model replayed live",
+      "test_roc_auc": 0.9095,
+      "test_pr_auc": 0.5308,
+      "recall_at_1pct_alerts": 24.98,
+      "amount_recall_at_1pct_alerts": 15.09,
+      "best_iteration": 671
+    }
+  ],
+  "alert_policies": [
+    {
+      "policy": "Cost-optimal threshold 0.025",
+      "alert_rate_pct": 12.213,
+      "precision_pct": 21.11,
+      "fraud_count_recall_pct": 73.96,
+      "fraud_amount_recall_pct": 72.73,
+      "net_savings_usd": 251893.0
+    },
+    {
+      "policy": "Top 0.5% alert budget",
+      "alert_rate_pct": 0.5,
+      "precision_pct": 90.83,
+      "fraud_count_recall_pct": 13.04,
+      "fraud_amount_recall_pct": 7.32,
+      "net_savings_usd": 32919.0
+    },
+    {
+      "policy": "Top 1% alert budget",
+      "alert_rate_pct": 1.001,
+      "precision_pct": 86.91,
+      "fraud_count_recall_pct": 24.95,
+      "fraud_amount_recall_pct": 15.12,
+      "net_savings_usd": 67877.0
+    },
+    {
+      "policy": "Top 2% alert budget",
+      "alert_rate_pct": 2.001,
+      "precision_pct": 70.51,
+      "fraud_count_recall_pct": 40.46,
+      "fraud_amount_recall_pct": 31.35,
+      "net_savings_usd": 139330.0
+    },
+    {
+      "policy": "Top 5% alert budget",
+      "alert_rate_pct": 5.001,
+      "precision_pct": 40.0,
+      "fraud_count_recall_pct": 57.39,
+      "fraud_amount_recall_pct": 53.37,
+      "net_savings_usd": 220835.0
+    }
+  ],
+  "causal_top15_gain": [
+    {
+      "feature": "V258",
+      "gain_share_pct": 7.891
+    },
+    {
+      "feature": "C1",
+      "gain_share_pct": 4.801
+    },
+    {
+      "feature": "card2",
+      "gain_share_pct": 4.232
+    },
+    {
+      "feature": "card1",
+      "gain_share_pct": 3.927
+    },
+    {
+      "feature": "addr1",
+      "gain_share_pct": 3.71
+    },
+    {
+      "feature": "C13",
+      "gain_share_pct": 3.603
+    },
+    {
+      "feature": "C14",
+      "gain_share_pct": 3.303
+    },
+    {
+      "feature": "TransactionAmt",
+      "gain_share_pct": 3.166
+    },
+    {
+      "feature": "C11",
+      "gain_share_pct": 2.951
+    },
+    {
+      "feature": "V45",
+      "gain_share_pct": 2.854
+    },
+    {
+      "feature": "D2",
+      "gain_share_pct": 2.819
+    },
+    {
+      "feature": "R_emaildomain",
+      "gain_share_pct": 2.501
+    },
+    {
+      "feature": "D15",
+      "gain_share_pct": 2.325
+    },
+    {
+      "feature": "card1_count_24h",
+      "gain_share_pct": 2.175
+    },
+    {
+      "feature": "uid_amount_mean_past",
+      "gain_share_pct": 2.092
+    }
+  ],
+  "hyperparameters": {
+    "train_end_day": 120,
+    "valid_end_day": 145,
+    "test_start_day": 152,
+    "velocity_windows_hours": [
+      1,
+      24,
+      168
+    ],
+    "lgbm_learning_rate": 0.04,
+    "lgbm_num_leaves": 127,
+    "lgbm_max_rounds": 2500,
+    "review_cost_usd": 4.0,
+    "false_alarm_friction_usd": 6.0,
+    "alert_budgets_pct": [
+      0.5,
+      1.0,
+      2.0,
+      5.0
+    ],
+    "seed": 42
+  },
+  "figures": [
+    "crdfx_pr_curves_leakage.png",
+    "crdfx_alert_economics.png",
+    "crdfx_sequence_feature_gain.png"
+  ]
+}
