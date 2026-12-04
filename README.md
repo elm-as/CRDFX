@@ -37,13 +37,20 @@
 ## Table of Contents
 
 1. [Problem & Protocol](#problem--protocol)
-2. [System Architecture](#system-architecture)
-3. [Features, Models & Hyperparameters](#features-models--hyperparameters)
-4. [Out-of-Time Detection & Leakage Audit](#out-of-time-detection--leakage-audit)
-5. [Cost-Sensitive Alert Policies](#cost-sensitive-alert-policies)
-6. [Visual Evidence & Interactive Dashboard](#visual-evidence--interactive-dashboard)
-7. [Quickstart & Reproduction](#quickstart--reproduction)
-8. [Scientific Conclusion](#scientific-conclusion)
+2. [Key Contributions](#key-contributions)
+3. [Tech Stack](#tech-stack)
+4. [System Architecture](#system-architecture)
+5. [Features, Models & Hyperparameters](#features-models--hyperparameters)
+6. [Mathematical Formulation](#mathematical-formulation)
+7. [Out-of-Time Detection & Leakage Audit](#out-of-time-detection--leakage-audit)
+8. [Cost-Sensitive Alert Policies](#cost-sensitive-alert-policies)
+9. [Visual Evidence & Interactive Dashboard](#visual-evidence--interactive-dashboard)
+10. [Quickstart & Reproduction](#quickstart--reproduction)
+11. [Project Structure](#project-structure)
+12. [Scientific Conclusion](#scientific-conclusion)
+13. [Roadmap](#roadmap)
+14. [FAQ](#faq)
+15. [Author](#author)
 
 ---
 
@@ -55,6 +62,33 @@ Card-not-present fraud is decided in milliseconds, on the transaction alone plus
 - **Full-history aggregates** (mean amount, number of transactions, number of e-mail domains per card-holder over the whole file) were the decisive "magic features" of the IEEE-CIS competition. In production they can only be computed on the past. `CRDFX` trains a model on them as published, then **replays it live**: same trained model, but each aggregate recomputed with the transactions known at that instant.
 
 The alert threshold is then set on money, not on a metric: every alert costs a review (`$4`), every false alarm adds customer friction (`$6`), every fraud caught saves its amount.
+
+---
+
+## Key Contributions
+
+| Component | Implementation | Impact |
+|---|---|---|
+| **IEEE-CIS Loader** | `train_transaction` + `train_identity` joined on `TransactionID` (590,540 transactions) | Real card-not-present fraud data |
+| **Card-Holder Reconstruction** | `card1 + addr1 + (day - D1)`: `D1` counts days since the card relationship began, so `day - D1` is stable per card | A usable card-holder id without a published card number |
+| **Past-Only Sequence Features** | Prior count, 1 h / 24 h / 7 d velocity, seconds since previous transaction, past mean amount, repeated amounts, all computed from earlier rows only | Features a live system can actually compute |
+| **Live-Replay Leakage Test** | Same trained full-history model scored twice: whole-file aggregates vs as-of-now aggregates | Measures the look-ahead in competition "magic features" |
+| **Chronological Protocol** | Train 0-119, validation 120-144, one-week gap for delayed labels, test 152-182 | No future fraud patterns in training |
+| **Cost-Sensitive Alert Policy** | Threshold that maximizes validation net savings ($4 review, $6 friction), compared with fixed alert budgets | Threshold chosen in dollars |
+
+---
+
+## Tech Stack
+
+| Layer | Tools |
+|---|---|
+| **Language & Shell** | Python 3.10+, PowerShell (`run.ps1`) |
+| **Data** | `kaggle` CLI, `pandas`, `numpy` |
+| **Models** | `lightgbm` with chronological early stopping |
+| **Metrics** | `scikit-learn` (ROC-AUC, average precision), NumPy budget recall and savings |
+| **Visualization** | `matplotlib` (300 DPI PNG), `plotly` (HTML dashboard) |
+| **Notebook** | `jupyter`, `nbconvert` |
+| **Testing** | `pytest` (10 tests: past-only windows, card-holder id, savings, thresholds, `ELMAS.md` AST audit) |
 
 ---
 
@@ -78,6 +112,24 @@ flowchart LR
     style G fill:#FEF3C7,stroke:#B45309,color:#0F172A
 ```
 
+### Live-Replay Leakage Test Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant T as Training rows (days 0-119)
+    participant F as Full-history aggregates
+    participant M as LightGBM (full-history)
+    participant L as Live replay (as of each transaction)
+    participant E as Test days 152-182
+    T->>F: Aggregates over the whole file (as published)
+    F->>M: Train once, early stop on days 120-144
+    E->>F: Offline scoring with whole-file aggregates
+    F-->>M: Offline PR-AUC 0.556
+    E->>L: Recompute each aggregate from past transactions only
+    L-->>M: Same model, live PR-AUC 0.531
+```
+
 ---
 
 ## Features, Models & Hyperparameters
@@ -93,6 +145,34 @@ flowchart LR
 | Split | train days 0–119 (410,601), validation 120–144 (71,578), gap 145–151, test 152–182 (89,326) |
 | LightGBM | learning rate 0.04, 127 leaves, min child 100, feature fraction 0.6, bagging 0.8, L2 2.0, early stop 150 on validation AUC |
 | Economics | review cost $4 per alert, friction $6 per false alarm, threshold grid 0.01–0.95 |
+
+---
+
+## Mathematical Formulation
+
+### 1. Card-Holder Id and Past-Only Velocity
+
+$$\text{uid}_i = (\text{card1}_i,\ \text{addr1}_i,\ \text{round}(\text{day}_i - \text{D1}_i))$$
+
+$$n^{(w)}_i = \#\{j : \text{uid}_j = \text{uid}_i,\ t_i - w \le t_j < t_i\}, \qquad w \in \{1\text{h}, 24\text{h}, 7\text{d}\}$$
+
+Only rows strictly before $t_i$ enter the count, so the feature exists at authorization time.
+
+### 2. Live Replay of an Aggregate
+
+$$\bar{a}^{\text{offline}}_i = \frac{1}{|\mathcal{U}_i|}\sum_{j \in \mathcal{U}_i} a_j, \qquad \bar{a}^{\text{live}}_i = \frac{1}{|\{j \in \mathcal{U}_i : t_j \le t_i\}|}\sum_{j \in \mathcal{U}_i,\ t_j \le t_i} a_j$$
+
+where $\mathcal{U}_i$ is the set of all rows of card-holder $\text{uid}_i$. The model is trained on the offline version and scored on both.
+
+### 3. Net Savings of an Alert Policy
+
+$$\text{Savings}(\theta) = \sum_{i:\, s_i \ge \theta} y_i\, \text{amt}_i \;-\; 4 \cdot \#\{s_i \ge \theta\} \;-\; 6 \cdot \#\{s_i \ge \theta,\ y_i = 0\}$$
+
+$\theta^\star = \arg\max_\theta \text{Savings}(\theta)$ on the validation window, over a grid from 0.01 to 0.95, then applied unchanged to the test window.
+
+### 4. Budget Recall
+
+For an alert budget $b$ (share of transactions reviewed), alerts are the top $b$ scores; count recall and fraud-dollar recall are measured on those alerts.
 
 ---
 
@@ -151,6 +231,10 @@ Causal model, test window (`$477.4k` of fraud in total):
 ## Quickstart & Reproduction
 
 ```powershell
+# Install dependencies
+C:\Users\elmas\AppData\Local\Programs\Python\Python310\python.exe -m pip install -r requirements.txt
+
+# Accept the competition rules on kaggle.com first, then:
 kaggle competitions download -c ieee-fraud-detection -f train_transaction.csv -p data/raw
 kaggle competitions download -c ieee-fraud-detection -f train_identity.csv -p data/raw
 # unzip both files into data/raw/
@@ -162,6 +246,48 @@ The full run (three boosters on 590k rows) takes about 15 minutes on a laptop CP
 
 ---
 
+## Project Structure
+
+```text
+CRDFX/
+├── artifacts/
+│   ├── dashboard.html                    # Plotly HTML dashboard
+│   └── results.json                      # Full metrics export
+├── data/
+│   └── raw/                              # IEEE-CIS CSV files (git-ignored)
+├── images/
+│   ├── crdfx_alert_economics.png
+│   ├── crdfx_pr_curves_leakage.png
+│   └── crdfx_sequence_feature_gain.png
+├── notebooks/
+│   └── crdfx_card_fraud_sequence_study.ipynb
+├── src/
+│   ├── core/
+│   │   ├── crdfx_config.py               # Split days, LightGBM params, economics
+│   │   └── crdfx_contracts.py            # Typed domain contracts
+│   ├── ingestion/
+│   │   └── ieee_cis_loader.py            # Transaction + identity join
+│   ├── features/
+│   │   └── card_sequence_features.py     # Card-holder id, past-only and full-history features
+│   ├── modeling/
+│   │   └── fraud_gbdt_models.py          # Three LightGBM variants + live replay
+│   ├── evaluation/
+│   │   └── cost_sensitive_policy.py      # Net savings, thresholds, budgets
+│   └── visualization/
+│       ├── crdfx_plotly_dashboard.py
+│       └── crdfx_static_figures.py
+├── tests/
+│   ├── test_crdfx_sequences_and_policy.py
+│   └── test_elmas_compliance.py
+├── ELMAS.md                              # ElmasCore development charter
+├── main.py                               # Orchestrator
+├── pytest.ini
+├── requirements.txt
+└── run.ps1                               # One-click runner
+```
+
+---
+
 ## Scientific Conclusion
 
 1. **Card-holder history adds nothing once built honestly.** Past-only velocity, recency and amount-deviation features do not improve test PR-AUC (0.526 vs 0.537 for the transaction model). Vesta's anonymised `C` (counts) and `D` (time deltas) columns already carry the card-holder's history, and `V258` and `C1` dominate every model.
@@ -169,3 +295,41 @@ The full run (three boosters on 590k rows) takes about 15 minutes on a laptop CP
 3. **The right number of alerts is an economic choice.** With a $4 review and $6 of friction per false alarm, the threshold that maximises validation savings reviews 12% of transactions and stops 73% of fraud dollars, saving $252k over a month. A 1% budget is far more precise (87%) but stops only 15% of fraud dollars; the 5% budget recovers most of the value (88% of the optimum's savings) with 60% fewer reviews.
 
 Limitations: the card-holder id is a reconstruction (no true card id is published), labels follow Vesta's rule that later transactions of a charged-back card are also flagged, the review and friction costs are assumptions, and only the public training file is used (the Kaggle test labels are hidden).
+
+---
+
+## Roadmap
+
+- [x] Card-holder reconstruction and past-only sequence features
+- [x] Chronological split with a label-delay gap
+- [x] Live-replay leakage test of full-history aggregates
+- [x] Cost-sensitive threshold and alert budgets
+- [ ] Amount-weighted training objective aligned with fraud dollars
+- [ ] Sequence models (GRU / transformer) over each card-holder's transaction stream
+- [ ] Delayed-label simulation with partial feedback in the validation window
+- [ ] Per-merchant-category review costs instead of a flat $4
+
+---
+
+## FAQ
+
+**Why do the honest sequence features not help?**  
+Vesta's anonymised `C` and `D` columns are already counts and time deltas computed by the processor on the card's history. Rebuilding similar features from the visible rows adds little on top of them.
+
+**Does this mean the Kaggle winners cheated?**  
+No. Whole-file aggregates were allowed by the competition and worked on its test set. The point is that a bank cannot compute them at authorization time, so their offline lift overstates what a deployed model would gain.
+
+**Why is the cost-optimal threshold so low (0.025)?**  
+A missed fraud costs its full amount, while a false alarm costs $10 at most. With these costs, reviewing many transactions pays off. Higher review costs or stricter friction limits would push the threshold up.
+
+---
+
+## Author
+
+<div align="center">
+
+**ElmasCore** &bull; *From Data to Systems*
+
+[![GitHub](https://img.shields.io/badge/GitHub-elm--as-181717?style=for-the-badge&logo=github)](https://github.com/elm-as)
+
+</div>
